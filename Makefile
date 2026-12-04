@@ -1,4 +1,4 @@
-.PHONY: build build-release release ensure-cargo-release install clean test check fmt lint run all
+.PHONY: build build-release release ensure-cargo-release install install-release clean test check fmt lint run all
 
 LEVEL ?= minor
 
@@ -28,6 +28,10 @@ ensure-cargo-release:
 # Install to ~/.cargo/bin
 install:
 	cargo install --path . --locked
+
+# Install optimized release binary to ~/.cargo/bin (overwrites existing)
+install-release:
+	CARGO_INCREMENTAL=0 cargo install --path . --locked --bins --force
 
 # Clean build artifacts
 clean:
