@@ -1,10 +1,13 @@
-use anyhow::{Context, Result};
+use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};
 use colored::*;
 use fuzzy_matcher::skim::SkimMatcherV2;
 use fuzzy_matcher::FuzzyMatcher;
-use std::process::Command;
 use serde_json::Value;
+use std::process::Command;
+
+#[cfg(target_os = "macos")]
+mod audio;
 
 #[derive(Parser)]
 #[command(author, version, about, long_about = None)]
@@ -23,6 +26,9 @@ enum Commands {
     Connect {
         /// Name of the device to connect to
         name: String,
+        /// Set the connected device as the default audio output
+        #[arg(long)]
+        switch_output: bool,
     },
     /// Disconnect a Bluetooth device by name
     Disconnect {
@@ -52,7 +58,10 @@ fn main() -> Result<()> {
     match cli.command {
         Commands::Status => show_status()?,
         Commands::List => list_devices()?,
-        Commands::Connect { name } => connect_to_device(&name)?,
+        Commands::Connect {
+            name,
+            switch_output,
+        } => connect_to_device(&name, switch_output)?,
         Commands::Disconnect { name } => disconnect_device(&name)?,
     }
 
@@ -166,27 +175,6 @@ fn get_discoverable() -> Result<bool> {
     Ok(discoverable)
 }
 
-fn get_default_output_device() -> Result<Option<String>> {
-    let output = Command::new("system_profiler")
-        .args(["SPAudioDataType", "-json"])
-        .output()
-        .context("Failed to get audio information")?;
-
-    // Note: This is a simplified version. In a full implementation,
-    // you would want to properly parse the JSON and handle all cases
-    let output_str = String::from_utf8_lossy(&output.stdout);
-    if output_str.contains("\"_name\" : \"") {
-        if let Some(name) = output_str
-            .split("\"_name\" : \"")
-            .nth(1)
-            .and_then(|s| s.split('"').next())
-        {
-            return Ok(Some(name.to_string()));
-        }
-    }
-    Ok(None)
-}
-
 fn get_battery_color(percentage: i32) -> colored::Color {
     match percentage {
         51..=100 => colored::Color::Green,
@@ -211,7 +199,8 @@ fn show_status() -> Result<()> {
     println!("Bluetooth:        {}", power_status);
 
     // Get default audio output
-    if let Ok(Some(output_device)) = get_default_output_device() {
+    #[cfg(target_os = "macos")]
+    if let Ok(output_device) = audio::default_output_name() {
         println!("Default Output:   {}", output_device);
     }
 
@@ -270,10 +259,10 @@ fn list_devices() -> Result<()> {
     Ok(())
 }
 
-fn connect_to_device(search_name: &str) -> Result<()> {
+fn connect_to_device(search_name: &str, switch_output: bool) -> Result<()> {
     let devices = get_devices_with_battery()?;
     let matcher = SkimMatcherV2::default();
-    
+
     let mut matches: Vec<_> = devices
         .iter()
         .filter_map(|device| {
@@ -285,32 +274,60 @@ fn connect_to_device(search_name: &str) -> Result<()> {
 
     matches.sort_by_key(|(_, score)| -score);
 
-    match matches.len() {
-        0 => println!("No devices found matching '{}'", search_name),
-        1 => {
-            let device = matches[0].0;
-            println!("Connecting to {}...", device.name);
-            Command::new("blueutil")
-                .args(["--connect", &device.address])
-                .output()
-                .context("Failed to connect to device")?;
-            println!("Connected successfully!");
+    let Some(&(device, _)) = matches.first() else {
+        let message = format!("No devices found matching '{}'", search_name);
+        if switch_output {
+            bail!(message);
         }
-        _ => {
-            println!("Multiple devices found. Please choose one:");
-            for (i, (device, _)) in matches.iter().enumerate() {
-                println!("{}. {}", i + 1, device.name);
-            }
-            // In a real implementation, you would handle user input here
-            // For now, we'll just connect to the best match
-            let device = matches[0].0;
-            println!("Connecting to best match: {}...", device.name);
-            Command::new("blueutil")
-                .args(["--connect", &device.address])
-                .output()
-                .context("Failed to connect to device")?;
-            println!("Connected successfully!");
+        println!("{message}");
+        return Ok(());
+    };
+
+    if matches.len() == 1 {
+        println!("Connecting to {}...", device.name);
+    } else {
+        println!("Multiple devices found:");
+        for (i, (device, _)) in matches.iter().enumerate() {
+            println!("{}. {}", i + 1, device.name);
         }
+        println!("Connecting to best match: {}...", device.name);
+    }
+
+    let output = Command::new("blueutil")
+        .args(["--connect", &device.address])
+        .output()
+        .with_context(|| format!("Failed to connect to {}", device.name))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        bail!(
+            "Failed to connect to {} (blueutil {}): {}",
+            device.name,
+            output.status,
+            stderr.trim()
+        );
+    }
+    println!("Connected successfully!");
+
+    if switch_output {
+        #[cfg(target_os = "macos")]
+        {
+            let unique_name = devices
+                .iter()
+                .filter(|other| other.name == device.name)
+                .count()
+                == 1;
+            audio::switch_output(&device.address, &device.name, unique_name).with_context(
+                || {
+                    format!(
+                        "Connected to {}, but could not switch audio output",
+                        device.name
+                    )
+                },
+            )?;
+            println!("Default audio output: {}", device.name);
+        }
+        #[cfg(not(target_os = "macos"))]
+        bail!("Audio output switching requires macOS");
     }
 
     Ok(())
@@ -360,4 +377,4 @@ fn disconnect_device(search_name: &str) -> Result<()> {
     }
 
     Ok(())
-} 
+}

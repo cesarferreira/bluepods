@@ -9,6 +9,7 @@
 
 - 🔍 Fuzzy search for device names
 - 📱 Easy connection/disconnection to devices by name
+- 🎧 Optional switch to the connected headphones as the Mac's default audio output
 - 🎨 Colored output for better visibility
 - ✨ Case-insensitive matching
 - 📊 Comprehensive system status view 
@@ -27,6 +28,14 @@ This will show all paired Bluetooth devices with their connection status.
 bluepods connect "AirPods Pro"
 ```
 
+To connect and switch the Mac's default audio output to the headphones:
+
+```bash
+bluepods connect "AirPods Pro" --switch-output
+```
+
+If macOS cannot switch output, BluePods reports the error and leaves the Bluetooth connection active.
+
 ### Disconnect from a device
 ```bash
 bluepods disconnect "AirPods Pro"
@@ -38,7 +47,7 @@ bluepods connect airpods
 bluepods disconnect airpods
 ```
 
-If multiple devices match your search, you'll be shown a list to choose from.
+If multiple devices match your search, BluePods lists them and uses the best match.
 
 
 ### Show Bluetooth Status
