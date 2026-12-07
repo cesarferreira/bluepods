@@ -1,6 +1,6 @@
 [package]
 name = "bluepods"
-version = "0.3.1"
+version = "0.4.0"
 edition = "2021"
 authors = ["César Ferreira"]
 description = "A user-friendly CLI tool to manage Bluetooth devices on macOS"
